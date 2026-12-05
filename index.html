@@ -1,0 +1,356 @@
+
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>A72 NOVEL</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+:root {
+  --red:#e32636;
+  --bg:#090909;
+  --panel:#171717;
+  --text:#f5f5f5;
+  --muted:#999;
+}
+*{box-sizing:border-box}
+body{
+  margin:0;background:var(--bg);color:var(--text);
+  font-family:Arial,sans-serif;
+}
+header{
+  padding:18px 20px;background:#111;
+  border-bottom:1px solid #292929;
+  display:flex;justify-content:space-between;align-items:center;
+}
+.logo{font-size:23px;font-weight:900}
+.logo span{color:var(--red)}
+main{max-width:850px;margin:auto;padding:22px}
+.card{
+  background:var(--panel);border:1px solid #303030;
+  border-radius:13px;padding:20px;margin-bottom:17px;
+}
+h2{margin-top:0}
+input,textarea{
+  width:100%;padding:13px;margin:7px 0 15px;
+  border:1px solid #444;border-radius:8px;
+  background:#0d0d0d;color:white;font-size:15px;
+}
+textarea{min-height:110px;resize:vertical}
+button{
+  padding:12px 17px;border:0;border-radius:8px;
+  background:var(--red);color:white;font-weight:bold;
+  cursor:pointer;margin:4px 3px 4px 0;
+}
+button.secondary{background:#333}
+button:disabled{opacity:.5}
+small,.muted{color:var(--muted)}
+.hidden{display:none!important}
+.story{
+  border:1px solid #333;padding:15px;
+  border-radius:10px;margin:12px 0;
+}
+.status{color:#ff7373;font-size:13px}
+#message{padding:10px;color:#ff8585}
+</style>
+</head>
+<body>
+
+<header>
+  <div class="logo">A72 <span>NOVEL</span></div>
+  <button class="secondary hidden" id="logoutBtn"
+  onclick="logout()">Keluar</button>
+</header>
+
+<main>
+  <div id="message"></div>
+
+  <section id="authSection" class="card">
+    <h2>Selamat Datang</h2>
+    <p class="muted">Platform penerbitan novel digital A72 NOVEL.</p>
+
+    <input id="email" type="email" placeholder="Alamat email">
+    <input id="password" type="password" placeholder="Password">
+
+    <button onclick="login()">Masuk</button>
+    <button class="secondary" onclick="register()">Daftar Kreator</button>
+  </section>
+
+  <section id="dashboard" class="hidden">
+    <div class="card">
+      <h2 id="welcome">Dashboard</h2>
+      <p class="muted" id="roleText"></p>
+    </div>
+
+    <div id="creatorPanel" class="hidden">
+      <div class="card">
+        <h2>Buat Novel Baru</h2>
+        <input id="novelTitle" placeholder="Judul novel">
+        <textarea id="novelSynopsis" placeholder="Sinopsis novel"></textarea>
+        <input id="coverUrl" placeholder="URL gambar sampul (opsional)">
+        <button onclick="createNovel()">Simpan sebagai Draft</button>
+      </div>
+    </div>
+
+    <div id="adminPanel" class="hidden">
+      <div class="card">
+        <h2>Panel Admin</h2>
+        <p class="muted">Kelola dan moderasi novel kreator.</p>
+        <button onclick="loadCreators()">Lihat Kreator</button>
+        <div id="creatorList"></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Daftar Novel</h2>
+      <div id="storyList">Memuat novel...</div>
+    </div>
+  </section>
+</main>
+
+<script>
+// GANTI DENGAN KONFIGURASI SUPABASE MILIKMU
+const SUPABASE_URL = "https://nxqordmaxujhfqdfzqnw.supabase.co";
+const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_FsNWmR0OXuZNoHMHPTyJ6Q_6KAb1mmq;";
+
+const db = window.supabase.createClient(
+  SUPABASE_URL,
+  SUPABASE_PUBLISHABLE_KEY
+);
+
+let currentUser = null;
+let currentProfile = null;
+
+function message(text){
+  document.getElementById("message").textContent = text;
+}
+
+function show(id){
+  document.getElementById(id).classList.remove("hidden");
+}
+function hide(id){
+  document.getElementById(id).classList.add("hidden");
+}
+
+async function register(){
+  const email = document.getElementById("email").value.trim();
+  const password = document.getElementById("password").value;
+
+  if(!email || password.length < 6){
+    return message("Isi email dan password minimal 6 karakter.");
+  }
+
+  const {error} = await db.auth.signUp({email,password});
+
+  if(error) return message(error.message);
+  message("Pendaftaran berhasil. Periksa email jika konfirmasi diminta.");
+}
+
+async function login(){
+  const email = document.getElementById("email").value.trim();
+  const password = document.getElementById("password").value;
+
+  const {error} = await db.auth.signInWithPassword({
+    email,password
+  });
+
+  if(error) return message(error.message);
+  await loadDashboard();
+}
+
+async function logout(){
+  await db.auth.signOut();
+  currentUser = null;
+  currentProfile = null;
+  hide("dashboard");
+  hide("logoutBtn");
+  show("authSection");
+  message("Kamu sudah keluar.");
+}
+
+async function loadDashboard(){
+  const {data:{user}} = await db.auth.getUser();
+
+  if(!user) return;
+
+  currentUser = user;
+
+  const {data:profile,error} = await db
+    .from("profiles")
+    .select("*")
+    .eq("id",user.id)
+    .single();
+
+  if(error){
+    return message("Gagal membaca profil: " + error.message);
+  }
+
+  currentProfile = profile;
+
+  hide("authSection");
+  show("dashboard");
+  show("logoutBtn");
+
+  document.getElementById("welcome").textContent =
+    "Halo, " + (profile.display_name || user.email);
+
+  document.getElementById("roleText").textContent =
+    "Peran akun: " + profile.role;
+
+  if(profile.role === "admin"){
+    show("adminPanel");
+    hide("creatorPanel");
+  }else{
+    show("creatorPanel");
+    hide("adminPanel");
+  }
+
+  await loadStories();
+}
+
+async function createNovel(){
+  const title = document.getElementById("novelTitle").value.trim();
+  const synopsis = document.getElementById("novelSynopsis").value.trim();
+  const cover = document.getElementById("coverUrl").value.trim();
+
+  if(!title) return message("Judul novel wajib diisi.");
+
+  const {error} = await db.from("stories").insert({
+    creator_id:currentUser.id,
+    title:title,
+    synopsis:synopsis,
+    cover_url:cover || null,
+    status:"draft"
+  });
+
+  if(error) return message(error.message);
+
+  document.getElementById("novelTitle").value = "";
+  document.getElementById("novelSynopsis").value = "";
+  document.getElementById("coverUrl").value = "";
+
+  message("Novel berhasil disimpan sebagai draft.");
+  await loadStories();
+}
+
+async function loadStories(){
+  const list = document.getElementById("storyList");
+  list.textContent = "Memuat...";
+
+  let query = db.from("stories").select("*")
+    .order("created_at",{ascending:false});
+
+  if(currentProfile.role !== "admin"){
+    query = query.eq("creator_id",currentUser.id);
+  }
+
+  const {data,error} = await query;
+
+  if(error){
+    list.textContent = error.message;
+    return;
+  }
+
+  list.innerHTML = "";
+
+  if(!data || data.length === 0){
+    list.textContent = "Belum ada novel.";
+    return;
+  }
+
+  data.forEach(story=>{
+    const item = document.createElement("div");
+    item.className = "story";
+
+    const title = document.createElement("h3");
+    title.textContent = story.title;
+
+    const synopsis = document.createElement("p");
+    synopsis.textContent = story.synopsis || "Belum ada sinopsis.";
+
+    const status = document.createElement("p");
+    status.className = "status";
+    status.textContent = "Status: " + story.status;
+
+    item.append(title,synopsis,status);
+
+    if(currentProfile.role === "creator" &&
+       ["draft","rejected"].includes(story.status)){
+      const submit = document.createElement("button");
+      submit.textContent = "Ajukan Publikasi";
+      submit.onclick = ()=>submitStory(story.id);
+      item.appendChild(submit);
+    }
+
+    if(currentProfile.role === "admin" &&
+       story.status === "pending"){
+      const publish = document.createElement("button");
+      publish.textContent = "Terbitkan";
+      publish.onclick = ()=>moderateStory(story.id,"published");
+
+      const reject = document.createElement("button");
+      reject.textContent = "Tolak";
+      reject.className = "secondary";
+      reject.onclick = ()=>moderateStory(story.id,"rejected");
+
+      item.append(publish,reject);
+    }
+
+    list.appendChild(item);
+  });
+}
+
+async function submitStory(id){
+  const {error} = await db.from("stories")
+    .update({status:"pending"})
+    .eq("id",id);
+
+  if(error) return message(error.message);
+
+  message("Novel diajukan untuk moderasi admin.");
+  await loadStories();
+}
+
+async function moderateStory(id,status){
+  const {error} = await db.from("stories")
+    .update({status})
+    .eq("id",id);
+
+  if(error) return message(error.message);
+
+  message("Status novel diperbarui.");
+  await loadStories();
+}
+
+async function loadCreators(){
+  const {data,error} = await db.from("profiles")
+    .select("id,display_name,role")
+    .eq("role","creator");
+
+  const list = document.getElementById("creatorList");
+  list.innerHTML = "";
+
+  if(error) return message(error.message);
+
+  data.forEach(person=>{
+    const item = document.createElement("p");
+    item.textContent =
+      (person.display_name || "Kreator") + " — " + person.role;
+    list.appendChild(item);
+  });
+}
+
+db.auth.onAuthStateChange((event,session)=>{
+  if(session && !currentUser){
+    setTimeout(loadDashboard,0);
+  }
+});
+
+(async()=>{
+  const {data:{session}} = await db.auth.getSession();
+  if(session) await loadDashboard();
+})();
+</script>
+</body>
+</html>
