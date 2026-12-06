@@ -109,19 +109,15 @@ small,.muted{color:var(--muted)}
     Masukkan password baru untuk akun A72 NOVEL.
   </p>
 
-  <input
-    id="newPassword"
-    type="password"
-    placeholder="Password baru (minimal 6 karakter)"
-  >
+  <input id="newPassword" type="password"
+  placeholder="Password baru (minimal 6 karakter)">
 
-  <input
-    id="confirmPassword"
-    type="password"
-    placeholder="Ulangi password baru"
-  >
+  <input id="confirmPassword" type="password"
+  placeholder="Ulangi password baru">
 
-  <button onclick="updatePassword()">Simpan Password Baru</button>
+  <button id="savePasswordBtn" onclick="updatePassword()">
+    Simpan Password Baru
+  </button>
 </section>
 
 <!-- DASHBOARD -->
@@ -139,14 +135,11 @@ small,.muted{color:var(--muted)}
 
       <input id="novelTitle" placeholder="Judul novel">
 
-      <textarea
-        id="novelSynopsis"
-        placeholder="Sinopsis novel">
-      </textarea>
+      <textarea id="novelSynopsis"
+      placeholder="Sinopsis novel"></textarea>
 
-      <input
-        id="coverUrl"
-        placeholder="URL gambar sampul (opsional)">
+      <input id="coverUrl"
+      placeholder="URL gambar sampul (opsional)">
 
       <button onclick="createNovel()">Simpan sebagai Draft</button>
     </div>
@@ -192,6 +185,7 @@ const db = window.supabase.createClient(
 let currentUser = null;
 let currentProfile = null;
 let recoveryMode = false;
+let dashboardLoading = false;
 
 // ==================================
 // FUNGSI DASAR
@@ -207,6 +201,20 @@ function show(id){
 
 function hide(id){
   document.getElementById(id).classList.add("hidden");
+}
+
+function showRecoveryForm(){
+  recoveryMode = true;
+
+  hide("authSection");
+  hide("dashboard");
+  hide("logoutBtn");
+  show("recoverySection");
+
+  document.getElementById("newPassword").value = "";
+  document.getElementById("confirmPassword").value = "";
+
+  message("Silakan buat password baru untuk akun A72 NOVEL.");
 }
 
 // ==================================
@@ -245,6 +253,10 @@ async function register(){
 
 async function login(){
 
+  if(recoveryMode){
+    return message("Selesaikan pemulihan password terlebih dahulu.");
+  }
+
   const email =
     document.getElementById("email").value.trim();
 
@@ -262,7 +274,6 @@ async function login(){
 
   if(error) return message(error.message);
 
-  recoveryMode = false;
   await loadDashboard();
 }
 
@@ -302,6 +313,10 @@ async function forgotPassword(){
 
 async function updatePassword(){
 
+  if(!recoveryMode){
+    return message("Sesi pemulihan tidak aktif. Buka tautan dari Gmail lagi.");
+  }
+
   const password =
     document.getElementById("newPassword").value;
 
@@ -309,35 +324,57 @@ async function updatePassword(){
     document.getElementById("confirmPassword").value;
 
   if(password.length < 6){
-    return message(
-      "Password baru minimal 6 karakter."
-    );
+    return message("Password baru minimal 6 karakter.");
   }
 
   if(password !== confirmPassword){
-    return message(
-      "Konfirmasi password tidak sama."
-    );
+    return message("Konfirmasi password tidak sama.");
   }
 
-  const {error} = await db.auth.updateUser({
-    password:password
-  });
+  const button = document.getElementById("savePasswordBtn");
+  button.disabled = true;
+  button.textContent = "Menyimpan...";
 
-  if(error) return message(error.message);
+  try{
 
-  recoveryMode = false;
+    const {data,error} = await db.auth.updateUser({
+      password:password
+    });
 
-  document.getElementById("newPassword").value = "";
-  document.getElementById("confirmPassword").value = "";
+    if(error) throw error;
 
-  hide("recoverySection");
+    recoveryMode = false;
 
-  message(
-    "Password berhasil diperbarui. Selamat datang kembali!"
-  );
+    document.getElementById("newPassword").value = "";
+    document.getElementById("confirmPassword").value = "";
 
-  await loadDashboard();
+    hide("recoverySection");
+
+    message(
+      "Password berhasil diperbarui. Silakan login menggunakan password baru."
+    );
+
+    await db.auth.signOut();
+
+    currentUser = null;
+    currentProfile = null;
+
+    hide("dashboard");
+    hide("logoutBtn");
+    show("authSection");
+
+    document.getElementById("password").value = "";
+
+  }catch(error){
+
+    message("Gagal memperbarui password: " + error.message);
+
+  }finally{
+
+    button.disabled = false;
+    button.textContent = "Simpan Password Baru";
+
+  }
 }
 
 // ==================================
@@ -368,50 +405,80 @@ async function logout(){
 
 async function loadDashboard(){
 
-  const {data:{user},error:userError} =
-    await db.auth.getUser();
-
-  if(userError) return message(userError.message);
-  if(!user) return;
-
-  currentUser = user;
-
-  const {data:profile,error} = await db
-    .from("profiles")
-    .select("*")
-    .eq("id",user.id)
-    .single();
-
-  if(error){
-    return message(
-      "Gagal membaca profil: " + error.message
-    );
+  if(recoveryMode){
+    showRecoveryForm();
+    return;
   }
 
-  currentProfile = profile;
+  if(dashboardLoading) return;
 
-  hide("authSection");
-  hide("recoverySection");
-  show("dashboard");
-  show("logoutBtn");
+  dashboardLoading = true;
 
-  document.getElementById("welcome").textContent =
-    "Halo, " + (profile.display_name || user.email);
+  try{
 
-  document.getElementById("roleText").textContent =
-    "Peran akun: " + profile.role;
+    const {data:{user},error:userError} =
+      await db.auth.getUser();
 
-  if(profile.role === "admin"){
-    show("adminPanel");
-    hide("creatorPanel");
-  }else if(profile.role === "creator"){
-    show("creatorPanel");
-    hide("adminPanel");
-  }else{
-    return message("Role akun tidak dikenali.");
+    if(recoveryMode){
+      showRecoveryForm();
+      return;
+    }
+
+    if(userError) throw userError;
+    if(!user) return;
+
+    currentUser = user;
+
+    const {data:profile,error} = await db
+      .from("profiles")
+      .select("*")
+      .eq("id",user.id)
+      .single();
+
+    if(recoveryMode){
+      showRecoveryForm();
+      return;
+    }
+
+    if(error){
+      throw new Error("Gagal membaca profil: " + error.message);
+    }
+
+    currentProfile = profile;
+
+    hide("authSection");
+    hide("recoverySection");
+    show("dashboard");
+    show("logoutBtn");
+
+    document.getElementById("welcome").textContent =
+      "Halo, " + (profile.display_name || user.email);
+
+    document.getElementById("roleText").textContent =
+      "Peran akun: " + profile.role;
+
+    if(profile.role === "admin"){
+      show("adminPanel");
+      hide("creatorPanel");
+    }else if(profile.role === "creator"){
+      show("creatorPanel");
+      hide("adminPanel");
+    }else{
+      message("Role akun tidak dikenali.");
+      return;
+    }
+
+    await loadStories();
+
+  }catch(error){
+
+    message(error.message);
+
+  }finally{
+
+    dashboardLoading = false;
+
   }
-
-  await loadStories();
 }
 
 // ==================================
@@ -455,6 +522,8 @@ async function createNovel(){
 // ==================================
 
 async function loadStories(){
+
+  if(recoveryMode || !currentProfile) return;
 
   const list =
     document.getElementById("storyList");
@@ -500,8 +569,7 @@ async function loadStories(){
 
     const status = document.createElement("p");
     status.className = "status";
-    status.textContent =
-      "Status: " + story.status;
+    status.textContent = "Status: " + story.status;
 
     item.append(title,synopsis,status);
 
@@ -511,7 +579,6 @@ async function loadStories(){
     ){
 
       const submit = document.createElement("button");
-
       submit.textContent = "Ajukan Publikasi";
 
       submit.onclick = ()=>{
@@ -527,7 +594,6 @@ async function loadStories(){
     ){
 
       const publish = document.createElement("button");
-
       publish.textContent = "Terbitkan";
 
       publish.onclick = ()=>{
@@ -535,7 +601,6 @@ async function loadStories(){
       };
 
       const reject = document.createElement("button");
-
       reject.textContent = "Tolak";
       reject.className = "secondary";
 
@@ -626,31 +691,39 @@ db.auth.onAuthStateChange((event,session)=>{
 
   if(event === "PASSWORD_RECOVERY"){
 
-    recoveryMode = true;
+    showRecoveryForm();
+    return;
+  }
+
+  if(event === "SIGNED_OUT"){
 
     currentUser = null;
     currentProfile = null;
 
-    hide("authSection");
-    hide("dashboard");
-    hide("logoutBtn");
-    show("recoverySection");
-
-    message(
-      "Tautan pemulihan berhasil dibuka. Silakan buat password baru."
-    );
+    if(!recoveryMode){
+      hide("dashboard");
+      hide("logoutBtn");
+      show("authSection");
+    }
 
     return;
   }
 
   if(
-    session &&
-    !currentUser &&
-    !recoveryMode
+    event === "SIGNED_IN" ||
+    event === "INITIAL_SESSION"
   ){
-    setTimeout(()=>{
-      loadDashboard();
-    },0);
+
+    if(recoveryMode) return;
+
+    if(session){
+      setTimeout(()=>{
+        if(!recoveryMode){
+          loadDashboard();
+        }
+      },0);
+    }
+
   }
 
 });
@@ -661,10 +734,17 @@ db.auth.onAuthStateChange((event,session)=>{
 
 (async()=>{
 
-  const {data:{session}} =
+  const {data:{session},error} =
     await db.auth.getSession();
 
-  if(session && !recoveryMode){
+  if(error){
+    message(error.message);
+    return;
+  }
+
+  if(recoveryMode) return;
+
+  if(session){
     await loadDashboard();
   }
 
@@ -672,5 +752,5 @@ db.auth.onAuthStateChange((event,session)=>{
 
 </script>
 </body>
-    </html>
+  </html>
   
